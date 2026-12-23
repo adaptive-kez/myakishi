@@ -78,7 +78,8 @@ function fabric(mesh, furry, pile = false) {
       chin: { value: Number(mesh.name === 'Face') },
     },
     defines: { ...(pile && { PILE: 1 }), ...(mesh.material.map && { WEAVE: 1 }) },
-    side: DoubleSide,
+    // Closed, outward-facing shells can cull back faces. Fibres and labels are thin sheets.
+    ...(pile || (!furry && mesh.name !== 'Cushion') ? { side: DoubleSide } : {}),
     vertexShader: vertex,
     fragmentShader: fragment,
   });
@@ -91,10 +92,6 @@ function strands(mesh, length, random) {
     index,
     attributes: { position, normal, uv },
   } = mesh.geometry;
-  const xyz = [],
-    norm = [],
-    tex = [],
-    shade = [];
   const a = new Vector3(),
     b = a.clone(),
     c = a.clone(),
@@ -109,17 +106,34 @@ function strands(mesh, length, random) {
     tip = a.clone();
   const face = mesh.name === 'Face';
   const density = length > 2 ? 0.68 : 0.43;
+  // Count before filling: avoid growing and copying large arrays on the first frame.
+  const counts = new Uint32Array(index.count / 3);
+  let total = 0;
   for (let i = 0; i < index.count; i += 3) {
-    const [i0, i1, i2] = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+    a.fromBufferAttribute(position, index.getX(i));
+    b.fromBufferAttribute(position, index.getX(i + 1));
+    c.fromBufferAttribute(position, index.getX(i + 2));
+    const area = u.subVectors(b, a).cross(v.subVectors(c, a)).length() * 0.5;
+    counts[i / 3] = Math.floor(area * density + random());
+    total += counts[i / 3];
+  }
+  const xyz = new Float32BufferAttribute(total * 9, 3);
+  const norm = new Float32BufferAttribute(total * 9, 3);
+  const shade = new Float32BufferAttribute(total * 3, 1);
+  const tex = uv && mesh.material.map ? new Float32BufferAttribute(total * 6, 2) : null;
+  let cursor = 0;
+  for (let i = 0; i < index.count; i += 3) {
+    const count = counts[i / 3];
+    if (!count) continue;
+    const i0 = index.getX(i),
+      i1 = index.getX(i + 1),
+      i2 = index.getX(i + 2);
     a.fromBufferAttribute(position, i0);
     b.fromBufferAttribute(position, i1);
     c.fromBufferAttribute(position, i2);
     na.fromBufferAttribute(normal, i0);
     nb.fromBufferAttribute(normal, i1);
     nc.fromBufferAttribute(normal, i2);
-    const count = Math.floor(
-      u.subVectors(b, a).cross(v.subVectors(c, a)).length() * 0.5 * density + random(),
-    );
     for (let j = 0; j < count; j++) {
       const s = Math.sqrt(random()),
         t = random() * s;
@@ -135,11 +149,6 @@ function strands(mesh, length, random) {
       const short =
         (mesh.name.startsWith('Fur') && p.z > 8) ||
         (face && p.z > 13 && p.y < 23 && p.y > -31 && Math.abs(p.x) < 42);
-      if (uv && mesh.material.map) {
-        const x = uv.getX(i0) * (1 - s) + uv.getX(i1) * (s - t) + uv.getX(i2) * t;
-        const y = uv.getY(i0) * (1 - s) + uv.getY(i1) * (s - t) + uv.getY(i2) * t;
-        tex.push(x, y, x, y, x, y);
-      }
       const h = length * (0.48 + random() * 0.88) * (short ? 0.3 : 1);
       side
         .set(random() - 0.5, random() - 0.5, random() - 0.5)
@@ -152,31 +161,67 @@ function strands(mesh, length, random) {
       tip.y += h * (0.58 * random() - 0.75 + 0.21 * flow);
       tip.z += h * (random() - 0.5);
       p.addScaledVector(n, -0.09);
-      xyz.push(
-        p.x - side.x,
-        p.y - side.y,
-        p.z - side.z,
-        p.x + side.x,
-        p.y + side.y,
-        p.z + side.z,
-        tip.x,
-        tip.y,
-        tip.z,
-      );
+      // Interleave strands from across the entire surface. A shorter draw range
+      // then reduces density evenly instead of cutting the nap off in patches.
+      const lane = cursor % 32;
+      const offset =
+        3 * (lane * Math.floor(total / 32) + Math.min(lane, total % 32) + Math.floor(cursor / 32));
+      cursor++;
+      if (tex) {
+        const x = uv.getX(i0) * (1 - s) + uv.getX(i1) * (s - t) + uv.getX(i2) * t;
+        const y = uv.getY(i0) * (1 - s) + uv.getY(i1) * (s - t) + uv.getY(i2) * t;
+        for (let k = 0; k < 3; k++) tex.setXY(offset + k, x, y);
+      }
+      xyz.setXYZ(offset, p.x - side.x, p.y - side.y, p.z - side.z);
+      xyz.setXYZ(offset + 1, p.x + side.x, p.y + side.y, p.z + side.z);
+      xyz.setXYZ(offset + 2, tip.x, tip.y, tip.z);
       const color = 0.9 + random() * 0.185;
-      shade.push(color * 0.88, color * 0.88, color * 1.105);
-      for (let k = 0; k < 3; k++) norm.push(n.x, n.y, n.z);
+      for (let k = 0; k < 3; k++) {
+        shade.setX(offset + k, color * (k === 2 ? 1.105 : 0.88));
+        norm.setXYZ(offset + k, n.x, n.y, n.z);
+      }
     }
   }
   const geometry = new BufferGeometry();
-  if (tex.length) geometry.setAttribute('uv', new Float32BufferAttribute(tex, 2));
-  geometry.setAttribute('position', new Float32BufferAttribute(xyz, 3));
-  geometry.setAttribute('normal', new Float32BufferAttribute(norm, 3));
-  geometry.setAttribute('fibre', new Float32BufferAttribute(shade, 1));
+  if (tex) geometry.setAttribute('uv', tex);
+  geometry.setAttribute('position', xyz);
+  geometry.setAttribute('normal', norm);
+  geometry.setAttribute('fibre', shade);
   return new Mesh(geometry, fabric(mesh, true, true));
 }
 
+// Eyes, smiles and their end stitches are rigid within the same joint.
+function batchStitches(root) {
+  const groups = new Map();
+  root.traverse((part) => {
+    if (!part.isMesh || part.material.name !== 'Thread') return;
+    if (!groups.has(part.parent)) groups.set(part.parent, []);
+    groups.get(part.parent).push(part);
+  });
+  for (const [joint, parts] of groups) {
+    const merged = new BufferGeometry();
+    const stitches = parts.map((part) => {
+      part.updateMatrix();
+      return part.geometry.clone().applyMatrix4(part.matrix).toNonIndexed();
+    });
+    for (const key of ['position', 'normal']) {
+      const count = stitches.reduce((n, g) => n + g.attributes[key].count, 0);
+      const data = new Float32BufferAttribute(count * 3, 3);
+      let offset = 0;
+      for (const geometry of stitches) {
+        const src = geometry.attributes[key].array;
+        data.array.set(src, offset);
+        offset += src.length;
+      }
+      merged.setAttribute(key, data);
+    }
+    joint.remove(...parts);
+    joint.add(new Mesh(merged, parts[0].material));
+  }
+}
+
 export function dress(root) {
+  batchStitches(root);
   let seed = 187;
   const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
   const parts = [],

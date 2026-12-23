@@ -13,10 +13,15 @@ import { dress } from './fabric.js';
 const clamp = (x) => Math.max(0, Math.min(1, x));
 const smooth = (x) => ((x = clamp(x)), x * x * (3 - 2 * x));
 const mix = (a, b, p) => a + (b - a) * p;
-const wave = (x, a, b) => (x > a && x < b ? Math.sin((Math.PI * (x - a)) / (b - a)) : 0);
+const wave = (x, a, b) => {
+  if (x <= a || x >= b) return 0;
+  const s = Math.sin((Math.PI * (x - a)) / (b - a));
+  return s * s * (2 - s);
+};
 const { sin, cos } = Math;
-const place = (el, x, y) =>
-  (el.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)');
+function place(el, x, y) {
+  el.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+}
 
 function shadowMap() {
   const c = document.createElement('canvas');
@@ -62,6 +67,8 @@ function puppet(root, sign, shadowTexture) {
   button.setAttribute('aria-label', fox ? 'Поиграть с лисёнком' : 'Поиграть с капибарой');
   const height = fox ? 242 : 186;
   let look = 0,
+    density = -1,
+    previousBox = null,
     tapAt = -3;
   function act({
     x,
@@ -73,6 +80,8 @@ function puppet(root, sign, shadowTexture) {
     receive,
     owner,
     t,
+    delta,
+    detail,
     travel,
     tilt,
     finale,
@@ -90,7 +99,7 @@ function puppet(root, sign, shadowTexture) {
     const shy = 0.5 + 0.5 * sin(0.86 * t + (fox ? 0 : 1.8));
     const grip = finale?.grip ?? 0;
     const celebrate = finale ? finale.hover : button.matches(':hover,:focus-visible');
-    look = mix(look, celebrate ? 1 : 0, 0.16);
+    look = mix(look, celebrate ? 1 : 0, 1 - Math.exp(-delta * 5.25));
     const lift = cast * 10 + happy * 15 + 4 * arc + look * 4 * (1 - grip) + 7 * tap;
     const squash = 1 + 0.013 * sin(idle) - 0.072 * ready - 0.082 * catchIt + 0.046 * happy;
     const leap = 4 * spread * (1 - spread);
@@ -101,7 +110,13 @@ function puppet(root, sign, shadowTexture) {
     body.rotation.set(
       -0.025 * ready,
       sign * (0.06 + 0.086 * shy + 0.11 * engaged + 0.07 * arc),
-      sign * (0.03 * sin(idle) - 0.058 * cast + 0.078 * ready + 0.06 * catchIt - tilt * 0.06 + leap * 0.13),
+      sign *
+        (0.03 * sin(idle) -
+          0.058 * cast +
+          0.078 * ready +
+          0.06 * catchIt -
+          tilt * 0.06 +
+          leap * 0.13),
     );
     head.rotation.set(
       -0.04 - 0.04 * sin(idle + 0.52) - 0.16 * arc + 0.1 * catchIt,
@@ -149,25 +164,36 @@ function puppet(root, sign, shadowTexture) {
       ear.rotation.x = 0.09 * sin(idle + side) - 0.18 * ready;
       if (foot) foot.rotation.x = side * (0.08 * sin(idle) + 0.26 * happy + 0.18 * tilt);
     }
-    // Thin the nap as the toys recede, instead of dropping it all in one frame.
-    for (const hairs of fur) {
-      const geometry = hairs.geometry;
-      const strands = Math.round((1 - spread) * geometry.attributes.position.count / 3);
-      geometry.setDrawRange(0, strands * 3);
-      hairs.visible = strands > 0;
+    const fullness = finale ? finale.arrive : 1 - spread;
+    const amount = detail * fullness * fullness;
+    if (amount !== density) {
+      density = amount;
+      for (const hairs of fur) {
+        const geometry = hairs.geometry;
+        const strands = Math.round((density * geometry.attributes.position.count) / 3);
+        geometry.setDrawRange(0, strands * 3);
+        hairs.visible = strands > 0;
+      }
     }
     const width = (fox ? 166 : 130) * scale;
-    shadow.visible = spread < 1;
+    shadow.visible = fullness > 0;
     shadow.position.set(x + scale * 4, -floor - 1, -95 * scale);
     shadow.scale.set(width, 22 * scale, 1);
-    shadow.material.opacity = (1 - spread) * (1 - lift * 0.024);
+    shadow.material.opacity = fullness * (1 - lift * 0.024);
+    if (button.hidden !== !!finale) button.hidden = !!finale;
+    if (finale) return;
     const bw = mix(width, hitWidth ?? width, spread);
     const bh = Math.max(44 * spread, height * scale);
-    button.hidden = !!finale;
-    button.style.pointerEvents = leap > 0 ? 'none' : '';
-    button.style.width = bw + 'px';
-    button.style.height = bh + 'px';
-    place(button, x - bw / 2, floor - (bh + height * scale) / 2);
+    const resized = !previousBox || previousBox.w !== bw || previousBox.h !== bh;
+    if (resized) {
+      button.style.pointerEvents = leap > 0 ? 'none' : '';
+      button.style.width = bw + 'px';
+      button.style.height = bh + 'px';
+    }
+    if (resized || previousBox.x !== x || previousBox.y !== floor) {
+      place(button, x - bw / 2, floor - (bh + height * scale) / 2);
+      previousBox = { x, y: floor, w: bw, h: bh };
+    }
   }
   return {
     act,
@@ -212,7 +238,11 @@ export async function start(motion) {
     camera = new OrthographicCamera(0, 1, 0, -1, 1, 2500);
   camera.position.z = 1200;
   const shadow = shadowMap();
-  const pair = [puppet(fox, 1, shadow), puppet(capy, -1, shadow)];
+  const pair = [puppet(fox, 1, shadow)];
+  // Give pending input a turn between the two mesh preparations.
+  if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+  else await new Promise((resolve) => setTimeout(resolve, 0));
+  pair.push(puppet(capy, -1, shadow));
   dress(heart);
   for (const p of pair) scene.add(p.root, p.shadow);
   scene.add(heart);
@@ -222,16 +252,23 @@ export async function start(motion) {
     flight = null,
     clock = 0,
     last = 0,
+    lastTick = 0,
+    idleDue = 0,
+    activeUntil = 0,
+    pressure = 0,
+    detail = 1,
     raf = 0,
     prevScroll = scrollY,
     tilt = 0;
   let mode = '',
     toSides = false,
     progress = 0,
+    direction = 0,
     heroScroll = 0,
     canGather = false,
     viewport,
     dirty = true,
+    dirtyRatio = true,
     lost = false,
     entered = 0;
   const refresh = () => {
@@ -259,28 +296,38 @@ export async function start(motion) {
       arc: Math.max(0, Math.min(96, w * 0.17, h / 2 - 96)),
     };
     const box = finaleSlot.getBoundingClientRect();
+    const ratio = Math.min(2, devicePixelRatio);
+    dirtyRatio = viewport?.ratio !== ratio;
     viewport = {
       finale: { width: box.width, top: box.top + scrollY, height: box.height, left: box.left },
       w,
       h,
       sides,
+      ratio,
       photo: { left: r.left, top: r.top + scrollY, width: r.width, height: r.height },
     };
     dirty = false;
   }
 
   function setStage(width, height, left, top) {
-    const ratio = Math.min(2, Math.max(1.35, devicePixelRatio));
-    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
-    if (camera.right !== width || camera.bottom !== -height) {
-      renderer.setSize(width, height);
+    // Resize once per stage. A moving camera follows the toys inside that band.
+    if (camera.right !== width || camera.bottom !== -height || dirtyRatio) {
+      const ratio = Math.min(viewport.ratio, Math.max(1, Math.sqrt(2200000 / (width * height))));
+      renderer.setDrawingBufferSize(width, height, pressure > 0.72 ? Math.min(ratio, 1) : ratio);
+      canvas.style.width = width + 'px';
+      canvas.style.height = height + 'px';
+      dirtyRatio = false;
       camera.right = width;
       camera.bottom = -height;
       camera.updateProjectionMatrix();
     }
-    place(canvas, left, top);
-    camera.position.x = Math.round(left);
-    camera.position.y = -Math.round(top);
+    left = Math.round(left);
+    top = Math.round(top);
+    if (camera.position.x !== left || camera.position.y !== -top) {
+      place(canvas, left, top);
+      camera.position.x = left;
+      camera.position.y = -top;
+    }
   }
 
   function gather({ w, h, sides, finale: box }, scroll) {
@@ -305,24 +352,28 @@ export async function start(motion) {
     const floor = mix(initialFloor, mix(Math.min(landing, h - 12), landing, grip), descent) - up;
     const height = mix(sides.size, 0.35 * size, arrive);
     const distance = mix(w / 2 - sides.inset, 0.25 * size, arrive);
-    if (descent < 1) setStage(Math.ceil(w), h, 0, 0);
-    else setStage(Math.ceil(w), Math.ceil(box.height + size * 0.16), 0, top - 0.08 * size);
-    document.body.classList.toggle('plush-arriving', elapsed < 0.79);
-    document.body.classList.toggle('plush-holding', elapsed >= 0.79);
+    const band = Math.min(h, Math.ceil(Math.max(252, box.height + size * 0.16)));
+    const targetTop = top - (band - box.height) / 2;
+    setStage(w, band, 0, mix((h - band) / 2, targetTop, descent));
+    const holding = elapsed >= 0.79;
+    if (holding !== document.body.classList.contains('plush-holding')) {
+      document.body.classList.toggle('plush-arriving', !holding);
+      document.body.classList.toggle('plush-holding', holding);
+    }
     return {
       x: [center - distance, center + distance],
       scale: [height / pair[0].height, (height * mix(0.84, 0.845, arrive)) / pair[1].height],
       feet: [floor, floor - sides.size * 0.08 * (1 - descent)],
-      finale: { grip, hover, center, size, pop, bounce, middle: top + 0.211 * size },
+      finale: { arrive, grip, hover, center, size, pop, bounce, middle: top + 0.211 * size },
     };
   }
 
   function layout(delta) {
     const { w, h, sides, photo: r } = viewport;
     const scroll = scrollY;
-    const speed = scroll - prevScroll;
+    const speed = (scroll - prevScroll) / Math.max(delta, 0.001);
     prevScroll = scroll;
-    tilt = mix(tilt, Math.max(-1, Math.min(1, speed / 12)), 1 - Math.exp(-delta * 9));
+    tilt = mix(tilt, Math.max(-1, Math.min(1, speed / 720)), 1 - Math.exp(-delta * 9));
     const reveal = h - (viewport.finale.top - scroll);
     const atEnd = reveal >= viewport.finale.height * (mode === 'together' ? 0.09 : 0.28);
     const newMode = atEnd ? 'together' : 'play';
@@ -342,6 +393,7 @@ export async function start(motion) {
       queued = null;
       next = clock + 0.88;
       document.body.classList.remove('plush-arriving', 'plush-holding');
+      if (atEnd) document.body.classList.add('plush-arriving');
     }
     if (atEnd) return gather(viewport, scroll);
 
@@ -349,7 +401,10 @@ export async function start(motion) {
     // can skip the whole header, so advance the journey on the animation clock.
     const step = delta * h * 1.15;
     heroScroll += Math.max(-step, Math.min(step, anchor - heroScroll));
-    progress = clamp(progress + (toSides ? 1 : -1) * delta / 0.84);
+    const target = toSides ? 1 : -1;
+    direction =
+      progress === 0 || progress === 1 ? target : mix(direction, target, 1 - Math.exp(-delta * 18));
+    progress = clamp(progress + (direction * delta) / 0.84);
     const spread = smooth(progress);
     const shrink = 1 - (1 - spread) ** 2;
     const factor = r.height / 306;
@@ -363,7 +418,9 @@ export async function start(motion) {
     } else if (spread === 0) {
       setStage(Math.ceil(r.width + 44), Math.ceil(r.height + 44), r.left - 22, top - 22);
     } else {
-      setStage(w, h, 0, 0);
+      const band = Math.min(h, Math.ceil(Math.max(252, r.height + 44, sides.size * 1.6 + 80)));
+      const origin = top + (r.height - band) / 2;
+      setStage(w, band, 0, mix(origin, (h - band) / 2, shrink) - lift);
     }
     return {
       spread,
@@ -382,13 +439,40 @@ export async function start(motion) {
       syncPlayback();
       return;
     }
-    const dt = last ? (now - last) / 1000 : 1 / 30;
-    const moving = progress > 0 && progress < 1;
-    if (!moving && dt < 1 / 32 && prevScroll === scrollY && !dirty) {
+    const dt = last ? (now - last) / 1000 : 1 / 60;
+    // Assess actual vsync intervals, never the gaps left by our own idle limiter.
+    const interval = lastTick ? now - lastTick : 0;
+    lastTick = now;
+    const scrolling = prevScroll !== scrollY;
+    const busy =
+      dirty ||
+      scrolling ||
+      (progress > 0 && progress < 1) ||
+      clock < activeUntil ||
+      (flight && clock < flight.release + flight.duration + 1.46) ||
+      (mode === 'together' && clock - entered < (canGather ? 1.32 : 0.46));
+    const belowFold =
+      !dirty &&
+      !scrolling &&
+      mode === 'play' &&
+      progress === 0 &&
+      !toSides &&
+      heroScroll === scrollY &&
+      viewport.photo.top - heroScroll - 22 >= viewport.h;
+    if (belowFold || (!busy && now + 1 < idleDue)) {
+      if (belowFold) last = now;
       raf = requestAnimationFrame(frame);
       return;
     }
+    idleDue = busy ? 0 : (idleDue && now - idleDue < 33 ? idleDue : now) + 1000 / 30;
     const delta = Math.min(dt, 0.08);
+    if (busy && interval > 0 && interval < 250) {
+      pressure = clamp(pressure + (interval > 24 ? delta * 2.5 : -delta * 0.8));
+    }
+    // Shed microscopic fibres first. Preserve the stitched faces, paws and silhouettes.
+    const desired = 1 - 0.84 * smooth((pressure - 0.28) / 0.64);
+    detail = mix(detail, desired, 1 - Math.exp(-delta * 9));
+    if (Math.abs(desired - detail) < 0.001) detail = desired;
     last = now;
     clock += delta;
     if (dirty) measure();
@@ -403,6 +487,7 @@ export async function start(motion) {
         release: clock + 0.48,
         duration: mix(0.92, Math.min(1.45, 0.53 + viewport.w / 1450), spread),
       };
+      idleDue = 0;
     }
     const phase = flight ? clock - flight.release : -5;
     const receive = phase - (flight?.duration ?? 1);
@@ -420,6 +505,8 @@ export async function start(motion) {
         owner: source === i,
         travel,
         t: clock,
+        delta,
+        detail,
         tilt,
       }),
     );
@@ -448,7 +535,9 @@ export async function start(motion) {
       queued = null;
     }
     renderer.render(scene, camera);
-    document.body.classList.add('plush-ready');
+    if (!document.body.classList.contains('plush-ready')) {
+      document.body.classList.add('plush-ready');
+    }
     raf = requestAnimationFrame(frame);
   }
 
@@ -463,12 +552,21 @@ export async function start(motion) {
     if (disabled) pair.forEach((p) => (p.button.hidden = true));
     if (!disabled && !document.hidden) {
       dirty = true;
-      last = 0;
+      last = lastTick = idleDue = 0;
       raf = requestAnimationFrame(frame);
+    }
+  }
+  const wake = () => {
+    activeUntil = clock + 0.55;
+  };
+  for (const target of [visit, ...pair.map((p) => p.button)]) {
+    for (const event of ['pointerenter', 'pointerleave', 'focus', 'blur']) {
+      target.addEventListener(event, wake);
     }
   }
   for (const [i, p] of pair.entries()) {
     p.button.addEventListener('click', () => {
+      wake();
       p.react(clock);
       if (flight) queued = i;
       else {
