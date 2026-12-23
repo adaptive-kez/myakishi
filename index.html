@@ -29,49 +29,38 @@
 <article><b>3 месяца</b><h3>Помощь с Битриксом</h3><p>Подскажем, где изменить описание игрушки, как обновить обложку категории или опубликовать новость в панели управления.</p></article></div>
 <div class="future"><h3>Готовы работать с вами дальше</h3><p>С радостью возьмёмся и за другие проекты «Мякишей». Мы уже знакомы с вашей командой, продукцией и тем, как устроена работа фабрики.</p></div></div></section>
 <section id="n15"><div><small>17 / 18　 15 участников проекта</small><h2>Команда AffArts</h2><div class="columns names"><article>Игорь Фроловский<br>Анастасия Богданчикова<br>Валерия Князева<br>Артемий Скуратов<br>Виктория Федянина<br>Ксения Бойкова<br>Александра Шерешева</article><article>Ольга Диветте<br>Александр Ларькин<br>Алексей Виноградов<br>Ольга Захарова<br>Юлия Захарова<br>Екатерина Таняева<br>Ильвина Кудашева<br>Всеволод Данилин</article></div><p>Спасибо всей команде «Мякишей» за совместную работу!</p><p class="person"><img src="andrey.jpg" width="72" height="72" alt="Андрей из команды «Мякишей»"><span>Андрей, отдельно благодарим вас за внимание к каждой странице, быстрые согласования и помощь в организации работы обеих команд.</span></p></div></section>
-<section id="n16"><div><small>18 / 18　 МЯКИШИ × AFFARTS</small><h2>Загляните на сайт<br>«Мякишей»</h2><a class="visit" target="_blank" rel="noopener noreferrer" href="https://myakishi-front.stage.affarts.ru"><span>Перейти на сайт</span><span aria-hidden="true">↗</span></a><a class="up" href="#top">К началу ↑</a></div></section>
+<section id="n16" aria-labelledby="visit-title">
+  <div>
+    <small>18 / 18　 МЯКИШИ × AFFARTS</small>
+    <h2 id="visit-title">Загляните на сайт <br>«Мякишей»</h2>
+    <div class="together">
+      <img class="still" src="plush/together.webp" width="1920" height="768" alt="Лисёнок и капибара вместе держат сердце">
+      <a class="visit" target="_blank" rel="noopener noreferrer" href="https://myakishi.ru/" aria-label="Перейти на сайт Мякишей">
+        <span>На сайт <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M4 20 19 5M5 5h14v14"/></svg></span>
+      </a>
+    </div>
+    <a class="up" href="#top">К началу ↑</a>
+  </div>
+</section>
 <script>
 if('IntersectionObserver' in window&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
 const io=new IntersectionObserver(items=>items.forEach(e=>{if(e.isIntersecting){e.target.classList.add('seen');io.unobserve(e.target)}}),{rootMargin:'0px 0px 35px'});
-document.querySelectorAll('section:not(#n1)>div').forEach(e=>{e.classList.add('appear');io.observe(e)})}
-</script><div id="fox" aria-hidden="true"><img src="friends.jpg" alt="" draggable="false"></div><script>(()=>{
-const fox=document.getElementById('fox'), friends=document.querySelector('#n1 .hero>img'), motion=matchMedia('(prefers-reduced-motion: reduce)'), hero=document.getElementById('n1');
-const clamp=t=>Math.max(0,Math.min(1,t)),ease=t=>t*t*(3-2*t);
-let id=0,progress,drift=0,prev=scrollY,last=0;
-let direction=0,hopTime=-1000;
-function wake(){if(!id)id=requestAnimationFrame(paint)}
-function paint(time){
- id=0;
- if(motion.matches){document.body.classList.remove('fox-active');progress=undefined;return}
- const W=document.documentElement.clientWidth,H=innerHeight,mobile=W<=980,r=friends.getBoundingClientRect();
- const naturalX=r.left+r.width*426/1280,naturalY=r.top+r.height*510/1026;
- const start=Math.max(0,naturalY+scrollY-H*.69),distance=Math.max(175,Math.min(380,r.width*.67));
- const target=ease(clamp((scrollY-start)/distance)),dt=Math.min(48,time-last||16);last=time;
- if(progress==null)progress=target;
- progress+=(target-progress)*(1-Math.exp(-dt/65));
- if(Math.abs(target-progress)<.001)progress=target;
- const p=progress,arc=4*p*(1-p),delta=scrollY-prev;prev=scrollY;
- if(Math.abs(delta)>1){
-   const next=Math.sign(delta);
-   if(p>.94&&direction&&next!==direction&&time-hopTime>640)hopTime=time;
-   direction=next;
- }
- const phase=clamp((time-hopTime)/450),hop=4*phase*(1-phase);
- drift+=(Math.max(-1,Math.min(1,delta/16))-drift)*(1-Math.exp(-dt/95));
- const track=clamp((scrollY-start-distance)/Math.max(1,document.documentElement.scrollHeight-H-start-distance));
- const endX=mobile?(document.querySelector('.logo').getBoundingClientRect().right+document.querySelector('.go').getBoundingClientRect().left)/2:W-Math.max(25,W*.025);
- const endY=mobile?35:H*(.27+.55*track)+drift*12;
- const size=mobile?60:Math.min(114,W*.068);
- const x=naturalX*(1-p)+endX*p+arc*Math.min(55,W*.06);
- const y=Math.max(naturalY,Math.min(naturalY+scrollY, H*.48, 290))*(1-p)+endY*p-hop*p*(mobile?3:18)-arc*Math.min(115,H*.135);
- const scale=r.width/1280*(1-p)+size/765*p;
- fox.style.transform='translate3d('+(x-426)+'px,'+(y-510)+'px,0) rotate('+(arc*18+drift*p*9)+'deg) scale('+scale+')';
- friends.style.transform='translateX('+(-21*p)+'%)';
- document.body.classList.add('fox-active');
- if(phase<1||progress!==target||Math.abs(drift)>.01)wake()
-}
-motion.addEventListener('change',()=>{friends.style.transform='';wake()});
-addEventListener('scroll',wake,{passive:true});addEventListener('resize',wake);addEventListener('pageshow',wake);
-new ResizeObserver(wake).observe(hero);document.fonts.ready.then(wake);wake()
-})();
-</script></body></html>
+document.querySelectorAll('section:not(#n1):not(#n16)>div').forEach(e=>{e.classList.add('appear');io.observe(e)})}
+</script>
+<script type="module">
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  async function loadFriends() {
+    if (!motion.matches) {
+      motion.removeEventListener('change', loadFriends);
+      try {
+        const { start } = await import('./plush/scene.js');
+        await start(motion);
+      } catch (error) {
+        console.warn('3D недоступно, показываем фотографию.', error);
+      }
+    }
+  }
+  motion.addEventListener('change', loadFriends);
+  loadFriends();
+</script>
+</body></html>
