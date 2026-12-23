@@ -67,7 +67,7 @@ function puppet(root, sign, shadowTexture) {
     x,
     floor,
     scale,
-    mini,
+    spread = 0,
     hitWidth,
     phase,
     receive,
@@ -75,7 +75,6 @@ function puppet(root, sign, shadowTexture) {
     t,
     travel,
     tilt,
-    visible,
     finale,
   }) {
     const idle = t * (fox ? 2.35 : 1.94) + (fox ? 0 : 1.24);
@@ -94,15 +93,15 @@ function puppet(root, sign, shadowTexture) {
     look = mix(look, celebrate ? 1 : 0, 0.16);
     const lift = cast * 10 + happy * 15 + 4 * arc + look * 4 * (1 - grip) + 7 * tap;
     const squash = 1 + 0.013 * sin(idle) - 0.072 * ready - 0.082 * catchIt + 0.046 * happy;
-    const scaleNow = scale * visible;
-    root.scale.setScalar(scaleNow);
-    root.position.set(x, -floor + lift * scaleNow, 0);
+    const leap = 4 * spread * (1 - spread);
+    root.scale.setScalar(scale);
+    root.position.set(x, -floor + lift * scale, 0);
     body.scale.set(1 / Math.sqrt(squash), squash, 1);
     body.position.y = (fox ? 62 : 58) * squash;
     body.rotation.set(
       -0.025 * ready,
       sign * (0.06 + 0.086 * shy + 0.11 * engaged + 0.07 * arc),
-      sign * (0.03 * sin(idle) - 0.058 * cast + 0.078 * ready + 0.06 * catchIt - tilt * 0.06),
+      sign * (0.03 * sin(idle) - 0.058 * cast + 0.078 * ready + 0.06 * catchIt - tilt * 0.06 + leap * 0.13),
     );
     head.rotation.set(
       -0.04 - 0.04 * sin(idle + 0.52) - 0.16 * arc + 0.1 * catchIt,
@@ -150,18 +149,25 @@ function puppet(root, sign, shadowTexture) {
       ear.rotation.x = 0.09 * sin(idle + side) - 0.18 * ready;
       if (foot) foot.rotation.x = side * (0.08 * sin(idle) + 0.26 * happy + 0.18 * tilt);
     }
-    for (const hairs of fur) hairs.visible = !mini;
-    const width = (fox ? 166 : 130) * scaleNow;
-    shadow.visible = !mini;
+    // Thin the nap as the toys recede, instead of dropping it all in one frame.
+    for (const hairs of fur) {
+      const geometry = hairs.geometry;
+      const strands = Math.round((1 - spread) * geometry.attributes.position.count / 3);
+      geometry.setDrawRange(0, strands * 3);
+      hairs.visible = strands > 0;
+    }
+    const width = (fox ? 166 : 130) * scale;
+    shadow.visible = spread < 1;
     shadow.position.set(x + scale * 4, -floor - 1, -95 * scale);
     shadow.scale.set(width, 22 * scale, 1);
-    shadow.material.opacity = visible * (1 - lift * 0.024);
-    const bw = mini ? hitWidth : width;
-    const bh = mini ? Math.max(44, height * scaleNow) : height * scaleNow;
-    button.hidden = !!finale || visible < 0.86;
+    shadow.material.opacity = (1 - spread) * (1 - lift * 0.024);
+    const bw = mix(width, hitWidth ?? width, spread);
+    const bh = Math.max(44 * spread, height * scale);
+    button.hidden = !!finale;
+    button.style.pointerEvents = leap > 0 ? 'none' : '';
     button.style.width = bw + 'px';
     button.style.height = bh + 'px';
-    place(button, x - bw / 2, floor - (bh + height * scaleNow) / 2);
+    place(button, x - bw / 2, floor - (bh + height * scale) / 2);
   }
   return {
     act,
@@ -220,6 +226,9 @@ export async function start(motion) {
     prevScroll = scrollY,
     tilt = 0;
   let mode = '',
+    toSides = false,
+    progress = 0,
+    heroScroll = 0,
     canGather = false,
     viewport,
     dirty = true,
@@ -261,16 +270,17 @@ export async function start(motion) {
   }
 
   function setStage(width, height, left, top) {
+    const ratio = Math.min(2, Math.max(1.35, devicePixelRatio));
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     if (camera.right !== width || camera.bottom !== -height) {
-      renderer.setPixelRatio(Math.min(2, Math.max(1.35, devicePixelRatio)));
       renderer.setSize(width, height);
       camera.right = width;
       camera.bottom = -height;
       camera.updateProjectionMatrix();
     }
     place(canvas, left, top);
-    camera.position.x = left;
-    camera.position.y = -top;
+    camera.position.x = Math.round(left);
+    camera.position.y = -Math.round(top);
   }
 
   function gather({ w, h, sides, finale: box }, scroll) {
@@ -303,9 +313,6 @@ export async function start(motion) {
       x: [center - distance, center + distance],
       scale: [height / pair[0].height, (height * mix(0.84, 0.845, arrive)) / pair[1].height],
       feet: [floor, floor - sides.size * 0.08 * (1 - descent)],
-      mini: false,
-      speed: 0,
-      visible: 1,
       finale: { grip, hover, center, size, pop, bounce, middle: top + 0.211 * size },
     };
   }
@@ -316,14 +323,18 @@ export async function start(motion) {
     const speed = scroll - prevScroll;
     prevScroll = scroll;
     tilt = mix(tilt, Math.max(-1, Math.min(1, speed / 12)), 1 - Math.exp(-delta * 9));
-    const remaining = (r.top + r.height - scroll - 70) / r.height;
-    const mini = remaining < 0.42;
     const reveal = h - (viewport.finale.top - scroll);
     const atEnd = reveal >= viewport.finale.height * (mode === 'together' ? 0.09 : 0.28);
-    const newMode = atEnd ? 'together' : mini ? 'sides' : 'hero';
-    const enter = mode !== newMode;
-    // Finish entering even if the reader stops exactly at the hand-off.
-    if (enter) {
+    const newMode = atEnd ? 'together' : 'play';
+
+    // Wait until the pair is in view, including on phones where it sits below the title.
+    // A small dead band prevents trackpad jitter from reversing a takeoff.
+    const departure = Math.max(r.height * 0.18, r.top + r.height * 0.49 - h * 0.38);
+    const anchor = Math.min(scroll, departure);
+    toSides = scroll >= departure - (mode && toSides ? Math.min(32, departure * 0.35) : 0);
+    if (mode !== newMode) {
+      heroScroll = anchor;
+      progress = mode === 'together' || toSides ? 1 : 0;
       entered = clock;
       canGather = false;
       mode = newMode;
@@ -333,31 +344,35 @@ export async function start(motion) {
       document.body.classList.remove('plush-arriving', 'plush-holding');
     }
     if (atEnd) return gather(viewport, scroll);
-    if (mini) {
-      const visible = Math.max(smooth((0.42 - remaining) / 0.32), smooth((clock - entered) / 0.3));
-      const stageHeight = Math.ceil(Math.max(sides.size * 1.6 + 80, 252));
-      const center = h / 2;
-      setStage(w, stageHeight, 0, center - stageHeight / 2);
-      return {
-        ...sides,
-        // The two silhouettes have different heights, but share a single screen-space midpoint.
-        feet: pair.map((p, i) => center + (p.height * sides.scale[i] * visible) / 2),
-        visible,
-        mini,
-        speed,
-      };
-    }
+
+    // Keep the same pair and any airborne heart alive. A flick or an anchor link
+    // can skip the whole header, so advance the journey on the animation clock.
+    const step = delta * h * 1.15;
+    heroScroll += Math.max(-step, Math.min(step, anchor - heroScroll));
+    progress = clamp(progress + (toSides ? 1 : -1) * delta / 0.84);
+    const spread = smooth(progress);
+    const shrink = 1 - (1 - spread) ** 2;
     const factor = r.height / 306;
-    const floor = r.top - scroll + r.height * 0.886;
-    setStage(Math.ceil(r.width + 44), Math.ceil(r.height + 44), r.left - 22, r.top - scroll - 22);
+    const top = r.top - heroScroll;
+    const floor = top + r.height * 0.886;
+    const lift = Math.min(h * 0.075, r.height * 0.16) * 4 * spread * (1 - spread);
+    const scale = [factor, factor * 0.976].map((s, i) => mix(s, sides.scale[i], shrink));
+    if (spread === 1) {
+      const stageHeight = Math.ceil(Math.max(sides.size * 1.6 + 80, 252));
+      setStage(w, stageHeight, 0, (h - stageHeight) / 2);
+    } else if (spread === 0) {
+      setStage(Math.ceil(r.width + 44), Math.ceil(r.height + 44), r.left - 22, top - 22);
+    } else {
+      setStage(w, h, 0, 0);
+    }
     return {
-      x: [r.left + r.width * 0.288, r.left + r.width * 0.756],
-      scale: [factor, factor * 0.976],
-      feet: [floor, floor],
-      arc: r.height * 0.37,
-      visible: 0.18 + 0.82 * smooth((remaining - 0.42) / 0.35),
-      mini,
-      speed,
+      spread,
+      scale,
+      hitWidth: sides.hitWidth,
+      x: [0.288, 0.756].map((u, i) => mix(r.left + r.width * u, sides.x[i], spread)),
+      feet: pair.map((p, i) => mix(floor, (h + p.height * sides.scale[i]) / 2, shrink) - lift),
+      arc: mix(r.height * 0.37, sides.arc, shrink),
+      heart: mix(factor * 20, sides.heart, shrink),
     };
   }
 
@@ -368,7 +383,8 @@ export async function start(motion) {
       return;
     }
     const dt = last ? (now - last) / 1000 : 1 / 30;
-    if (dt < 1 / 32 && prevScroll === scrollY && !dirty) {
+    const moving = progress > 0 && progress < 1;
+    if (!moving && dt < 1 / 32 && prevScroll === scrollY && !dirty) {
       raf = requestAnimationFrame(frame);
       return;
     }
@@ -377,21 +393,16 @@ export async function start(motion) {
     clock += delta;
     if (dirty) measure();
     const g = layout(delta);
-    const { x, scale, feet, arc, visible, mini, finale } = g;
-    if (!finale && !flight && clock >= next && visible > 0.97 && (mini || Math.abs(g.speed) < 2)) {
+    const { x, scale, feet, arc, spread, finale } = g;
+    if (!finale && !flight && clock >= next) {
       if (queued !== null) {
         source = queued;
         queued = null;
       }
       flight = {
         release: clock + 0.48,
-        duration: mini ? Math.min(1.45, 0.53 + viewport.w / 1450) : 0.92,
+        duration: mix(0.92, Math.min(1.45, 0.53 + viewport.w / 1450), spread),
       };
-    }
-    // Only the hero moves with the document. Side throws stay in viewport coordinates.
-    if (!mini && flight && Math.abs(g.speed) > 3) {
-      flight = null;
-      next = clock + 0.8;
     }
     const phase = flight ? clock - flight.release : -5;
     const receive = phase - (flight?.duration ?? 1);
@@ -401,9 +412,8 @@ export async function start(motion) {
         x: x[i],
         scale: scale[i],
         floor: feet[i],
-        mini,
+        spread,
         hitWidth: g.hitWidth,
-        visible,
         finale,
         phase: source === i ? phase : receive,
         receive: source === i ? -5 : receive,
@@ -427,10 +437,9 @@ export async function start(motion) {
       const b = pair[1].handPosition();
       const f = source === 0 ? travel : 1 - travel;
       const parabola = 4 * travel * (1 - travel);
-      const size = mini ? g.heart : scale[0] * 20;
       heart.position.set(mix(a.x, b.x, f), mix(a.y, b.y, f) + parabola * arc, 200);
       heart.rotation.set(0.14, Math.sin(f * 6.28) * 0.58, 0.35 * (1 - 2 * f));
-      heart.scale.setScalar(size * visible * reveal * (1 + 0.17 * parabola));
+      heart.scale.setScalar(g.heart * reveal * (1 + 0.17 * parabola));
     }
     if (receive > 1.5 || (queued !== null && receive > 0.42)) {
       source = queued ?? 1 - source;
